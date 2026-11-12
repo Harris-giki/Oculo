@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E6EBEE; --surface: #FFFFFF; --ink: #15202B; --muted: #5A6A77;
+    --line: #CDD5DB; --live: #1E8E4F; --busy: #3949C9; --err: #B8322A;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12181D; --surface: #1B232A; --ink: #E4EAEE; --muted: #93A3AF;
+      --line: #2C3741; --live: #4CC683; --busy: #8D9BFF; --err: #F07468;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 17px/1.5 "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main {
+    display: grid; gap: 24px; padding: 24px; max-width: 1280px; margin: 0 auto;
+    grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr);
+  }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 16px; } }
+
+  .eye { position: relative; border-radius: 20px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
+  .eye img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .eye .empty {
+    position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
+    color: #9AA7B1; padding: 24px;
+  }
+  .eye .empty[hidden] { display: none; }
+  .status {
+    position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 10px;
+    background: rgba(0,0,0,.62); color: #fff; padding: 8px 14px; border-radius: 999px; font-weight: 700;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #8896A0; }
+  .status[data-kind="live"] .dot { background: #4CC683; }
+  .status[data-kind="busy"] .dot { background: #8D9BFF; animation: pulse 1s infinite alternate; }
+  @keyframes pulse { to { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .status .dot { animation: none !important; } }
+  .age { position: absolute; right: 16px; bottom: 16px; color: #C9D2D8; font-size: 14px; }
+
+  aside { display: flex; flex-direction: column; min-height: 0; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: 15px; }
+  .error {
+    border: 1px solid var(--err); color: var(--err); border-radius: 12px;
+    padding: 10px 14px; margin-bottom: 12px; font-size: 15px; display: none;
+  }
+  .log { flex: 1; overflow-y: auto; max-height: 70vh; display: flex; flex-direction: column; gap: 14px; }
+  .turn { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .you { color: var(--muted); margin: 0 0 6px; }
+  .reply { margin: 0; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .actions { display: flex; gap: 10px; margin-top: 16px; }
+  button {
+    font: inherit; font-size: 15px; padding: 9px 16px; border-radius: 10px; cursor: pointer;
+    background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  }
+  button:focus-visible { outline: 3px solid var(--busy); outline-offset: 2px; }
+  .hint { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <section class="eye" aria-label="Live camera view">
+    <img id="frame" alt="Latest photo from the XIAO camera" hidden>
+    <div class="empty" id="empty">No camera frames yet.<br>Power the XIAO and check SERVER_HOST in config.h.</div>
+    <div class="status" id="status" data-kind="off"><span class="dot"></span><span id="statusText">Waiting for the device</span></div>
+    <div class="age" id="age"></div>
+  </section>
+
+  <aside>
+    <h1>Jarvis</h1>
+    <p class="sub">Just talk. Jarvis hears you and sees what the camera sees.</p>
+    <div class="error" id="error" role="alert"></div>
+    <div class="log" id="log" aria-live="polite"><p class="hint">Your conversation with Jarvis will appear here.</p></div>
+    <div class="actions">
+      <button id="replay" disabled>Replay last answer</button>
+      <button id="reset">Clear conversation</button>
+    </div>
+  </aside>
+</main>
+
+<script>
+  const $ = id => document.getElementById(id);
+  let lastFrame = 0, lastCount = -1;
+
+  function esc(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+
+  async function tick() {
+    try {
+      const s = await (await fetch("/state", { cache: "no-store" })).json();
+      $("statusText").textContent = s.status;
+      $("status").dataset.kind = !s.online ? "off" : (s.status === "Ready" ? "live" : "busy");
+
+      if (s.frame_time && s.frame_time !== lastFrame) {
+        lastFrame = s.frame_time;
+        $("frame").src = "/frame.jpg?t=" + s.frame_time;
+        $("frame").hidden = false; $("empty").hidden = true;
+      }
+      if (lastFrame) {
+        const secs = Math.round(Date.now() / 1000 - lastFrame);
+        $("age").textContent = secs < 3 ? "Live" : `${secs}s ago`;
+      }
+
+      $("error").style.display = s.error ? "block" : "none";
+      $("error").textContent = s.error ? "Last request failed: " + s.error : "";
+      $("replay").disabled = !s.has_reply;
+
+      if (s.log_version !== lastCount) {
+        lastCount = s.log_version;
+        $("log").innerHTML = s.log.length ? s.log.slice().reverse().map(t => `
+          <div class="turn">
+            <p class="you">${esc(t.transcript)}</p>
+            <p class="reply">${esc(t.reply)}</p>
+            <div class="meta">${t.time}, ${t.timings.first_audio != null
+              ? `Jarvis started speaking ${t.timings.first_audio}s after you stopped`
+              : `answered in ${t.timings.total}s`}</div>
+          </div>`).join("")
+          : '<p class="hint">Your conversation with Jarvis will appear here.</p>';
+      }
+    } catch (e) {
+      $("statusText").textContent = "Server stopped";
+      $("status").dataset.kind = "off";
+    }
+  }
+
+  $("replay").onclick = () => new Audio("/reply.wav?t=" + Date.now()).play();
+  $("reset").onclick = async () => { await fetch("/reset", { method: "POST" }); lastCount = -1; tick(); };
+  setInterval(tick, 700); tick();
+</script>
+</body>
+</html>

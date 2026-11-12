@@ -1,0 +1,18 @@
+# Secrets
+server/.env
+firmware/**/secrets.h
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Personal recordings and photos from the device
+server/captures/
+
+# Generated voice samples (run server/voice_samples.py to recreate)
+server/voice_samples/
+
+# Build / OS
+build/
+.DS_Store

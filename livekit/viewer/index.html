@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+  :root {
+    --bg: #0E1216; --surface: #171D23; --ink: #E9EEF2; --muted: #93A1AC; --line: #2A333B;
+    --live: #4CC683; --busy: #8D9BFF; --bad: #F07A6A;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px; display: grid;
+         grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 16px; } }
+  .eye { position: relative; border-radius: 20px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
+  .eye video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .eye .empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
+                color: var(--muted); padding: 24px; }
+  .eye .empty[hidden] { display: none; }
+  .status { position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 10px;
+            background: rgba(0,0,0,.62); color: #fff; padding: 8px 14px; border-radius: 999px; font-weight: 700; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #8896A0; }
+  .status[data-kind="live"] .dot { background: var(--live); }
+  .status[data-kind="busy"] .dot { background: var(--busy); animation: pulse 1s infinite alternate; }
+  .status[data-kind="bad"] .dot { background: var(--bad); }
+  @keyframes pulse { to { opacity: .3; } }
+  h1 { margin: 0 0 4px; font-size: 28px; }
+  .sub { margin: 0 0 16px; color: var(--muted); }
+  .log { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+  .msg { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; }
+  .msg .who { font-size: 13px; color: var(--muted); font-weight: 700; }
+  .msg.you .who { color: var(--busy); }
+  .hint { color: var(--muted); }
+  button { font: inherit; font-weight: 700; padding: 12px 20px; border-radius: 12px; cursor: pointer;
+           background: var(--live); color: #062012; border: 0; }
+  button:focus-visible { outline: 3px solid var(--busy); outline-offset: 2px; }
+  .start { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.55); }
+  .start[hidden] { display: none; }
+  .error { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <section class="eye" aria-label="Live camera from the XIAO">
+    <video id="video" autoplay playsinline muted></video>
+    <div class="empty" id="empty">Waiting for the XIAO camera…</div>
+    <div class="status" id="status" data-kind="off"><span class="dot"></span><span id="statusText">Not connected</span></div>
+    <div class="start" id="start"><button id="go">Connect and listen to Jarvis</button></div>
+  </section>
+  <aside>
+    <h1>Jarvis</h1>
+    <p class="sub">Talk to the XIAO. Jarvis answers here, through this device's speakers.</p>
+    <p class="error" id="error" role="alert"></p>
+    <div class="log" id="log" aria-live="polite"><p class="hint">The conversation will appear here.</p></div>
+  </aside>
+</main>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.22.4/dist/livekit-client.umd.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  const { Room, RoomEvent, Track, ParticipantKind } = LivekitClient;
+  const lines = new Map();   // stream id -> {el, text}
+
+  function status(text, kind) { $("statusText").textContent = text; $("status").dataset.kind = kind; }
+
+  function addLine(id, who, text, cls) {
+    if ($("log").querySelector(".hint")) $("log").innerHTML = "";
+    let entry = lines.get(id);
+    if (!entry) {
+      const el = document.createElement("div");
+      el.className = "msg " + cls;
+      el.innerHTML = '<div class="who"></div><div class="text"></div>';
+      el.querySelector(".who").textContent = who;
+      $("log").appendChild(el);
+      entry = { el, text: "" };
+      lines.set(id, entry);
+    }
+    entry.text = text;
+    entry.el.querySelector(".text").textContent = text;
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+
+  function refreshStatus(room) {
+    const people = [...room.remoteParticipants.values()];
+    const agent = people.find(p => p.kind === ParticipantKind.AGENT);
+    const device = people.find(p => p.kind !== ParticipantKind.AGENT);
+    if (!device) return status("Waiting for the XIAO", "busy");
+    if (!agent) return status("XIAO online, waiting for Jarvis", "busy");
+    const st = agent.attributes["lk.agent.state"];
+    status(st === "speaking" ? "Jarvis is speaking" : st === "thinking" ? "Thinking"
+           : st === "listening" ? "Listening" : "Live", st === "listening" || !st ? "live" : "busy");
+  }
+
+  async function connect() {
+    const cfg = window.JARVIS_CONFIG;
+    if (!cfg || !cfg.url || !cfg.token) {
+      $("error").textContent = "Missing config.js. Run livekit/scripts/make_tokens.sh first.";
+      return;
+    }
+    $("start").hidden = true;
+    status("Connecting", "busy");
+    const room = new Room({ adaptiveStream: true });
+
+    room.on(RoomEvent.TrackSubscribed, (track, pub, participant) => {
+      if (track.kind === Track.Kind.Video) {
+        track.attach($("video"));
+        $("empty").hidden = true;
+      } else if (track.kind === Track.Kind.Audio) {
+        document.body.appendChild(track.attach());   // Jarvis's voice
+      }
+    });
+    room.on(RoomEvent.TrackUnsubscribed, (track) => {
+      track.detach().forEach(el => el.remove?.() ?? null);
+      if (track.kind === Track.Kind.Video) $("empty").hidden = false;
+    });
+    for (const ev of [RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected,
+                      RoomEvent.ParticipantAttributesChanged]) {
+      room.on(ev, () => refreshStatus(room));
+    }
+    room.on(RoomEvent.Disconnected, () => status("Disconnected — reload to reconnect", "bad"));
+
+    // Live transcripts from the agent (what you said, and what Jarvis is saying)
+    room.registerTextStreamHandler("lk.transcription", async (reader, info) => {
+      const isAgent = room.remoteParticipants.get(info.identity)?.kind === ParticipantKind.AGENT;
+      const id = info.attributes?.["lk.segment_id"] || info.id;
+      let text = "";
+      for await (const chunk of reader) {
+        text += chunk;
+        addLine(id, isAgent ? "Jarvis" : "You", text, isAgent ? "jarvis" : "you");
+      }
+    });
+
+    try {
+      await room.connect(cfg.url, cfg.token, { autoSubscribe: true });
+      await room.startAudio();
+      refreshStatus(room);
+    } catch (e) {
+      status("Couldn't connect", "bad");
+      $("error").textContent = String(e.message || e);
+    }
+  }
+
+  $("go").onclick = connect;
+</script>
+</body>
+</html>

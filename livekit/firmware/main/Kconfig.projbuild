@@ -1,0 +1,23 @@
+menu "Jarvis (LiveKit)"
+
+    config JARVIS_SERVER_URL
+        string "LiveKit server URL"
+        default "wss://your-project.livekit.cloud"
+
+    config JARVIS_TOKEN
+        string "Device access token (JWT)"
+        default ""
+        help
+            Generate with ../scripts/make_tokens.sh (identity xiao-jarvis, long expiry).
+
+    config JARVIS_VIDEO_WIDTH
+        int "Camera stream width"
+        default 320
+    config JARVIS_VIDEO_HEIGHT
+        int "Camera stream height"
+        default 240
+    config JARVIS_VIDEO_FPS
+        int "Camera stream frames per second"
+        default 10
+
+endmenu

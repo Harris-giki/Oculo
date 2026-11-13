@@ -1,0 +1,5 @@
+dependencies:
+  idf: ">=5.4"
+  livekit/livekit: "==0.3.12"
+  livekit/example_utils: "~0.2.0"     # Wi-Fi connect helper
+  tempotian/codec_board: "*"           # board pin maps (includes XIAO_ESP32S3_Sense)

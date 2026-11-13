@@ -1,6 +1,10 @@
 # Secrets
-server/.env
-firmware/**/secrets.h
+**/.env
+**/secrets.h
+livekit/firmware/sdkconfig
+livekit/firmware/sdkconfig.old
+livekit/viewer/config.js
+livekit/firmware/secrets.defaults
 
 # Python
 .venv/
@@ -8,11 +12,14 @@ __pycache__/
 *.pyc
 
 # Personal recordings and photos from the device
-server/captures/
+local/server/captures/
 
-# Generated voice samples (run server/voice_samples.py to recreate)
-server/voice_samples/
+# Generated voice samples (run local/server/voice_samples.py to recreate)
+local/server/voice_samples/
 
 # Build / OS
 build/
+managed_components/
+dependencies.lock
 .DS_Store
+livekit/tests/.cache/
